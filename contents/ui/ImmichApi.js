@@ -146,27 +146,31 @@ function fetchAlbum(serverUrl, apiKey, albumId, callback) {
                      .filter(function(s) { return s !== ""; });
     if (ids.length === 0) { callback("No album selected", null); return; }
 
-    // Single album — simple case
-    if (ids.length === 1) {
-        apiGet(serverUrl + "/api/albums/" + ids[0], apiKey, function(err, data) {
-            if (err) { callback(err, null); return; }
-            callback(null, data.assets || []);
-        });
-        return;
-    }
+    // Immich v3 removed the `assets` property from GET /api/albums/{id}.
+    // Fetch each album individually via search/metadata (albumIds is an AND
+    // filter, so we query one album at a time and merge+deduplicate).
 
-    // Multiple albums — fetch in parallel then merge
-    var merged = [];
+    var merged = {};
     var pending = ids.length;
     var done = false;
+
     ids.forEach(function(id) {
-        apiGet(serverUrl + "/api/albums/" + id, apiKey, function(err, data) {
-            if (done) return;
-            if (err) { done = true; callback(err, null); return; }
-            merged = merged.concat(data.assets || []);
-            if (--pending === 0) { done = true; callback(null, merged); }
-        });
+        _metadataSearch(serverUrl, apiKey, { albumIds: [id] }, null, [], 1,
+            function(err, assets) {
+                if (done) return;
+                if (err) { done = true; callback(err, null); return; }
+                for (var i = 0; i < assets.length; i++) {
+                    merged[assets[i].id] = assets[i];
+                }
+                if (--pending === 0) {
+                    done = true;
+                    var result = [];
+                    for (var key in merged) result.push(merged[key]);
+                    callback(null, result);
+                }
+            });
     });
+
 }
 
 // count=null → fetch all pages
